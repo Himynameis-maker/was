@@ -8,7 +8,6 @@
   const ROWS = 8;
   const COLS = 16;
 
-  // 原作 Wrecking Crew の通常タイル番号
   const NES_TILE = {
     EMPTY: 0x00,
     LADDER: 0x01,
@@ -59,7 +58,6 @@
     return g;
   }
 
-  // 到達＆クリア可能性チェック（左右端ループ・穴落下・ハシゴ昇降・鉄柱落とし対応）
   function isClearableGrid(grid, startRow, startCol) {
     const visited = new Set();
     const keyOf = (r, c) => (r << 4) | (c & 0x0F);
@@ -164,17 +162,14 @@
     return out;
   }
 
-  // 超初級（lvl < 0.15）：基礎ハシゴ昇降 ＋ 壁壊し（敵なし）
   function buildIntroStage(level, rand) {
     const grid = createGrid();
-    // 全段を繋ぐ通常ハシゴを2〜3列に配置（下段から始めて段階的に上段へ広げる）
     const minRow = level < 0.05 ? 4 : (level < 0.10 ? 2 : 0);
     const ladCols = [3, 8, 12];
     for (let r = Math.max(1, minRow + 1); r < ROWS; r++) {
       for (const lc of ladCols) {
         if (rand() < 0.78) grid[r][lc] = NES_TILE.LADDER;
       }
-      // 最低2本は必ず置く
       grid[r][3] = NES_TILE.LADDER;
       grid[r][11] = NES_TILE.LADDER;
     }
@@ -210,12 +205,10 @@
     };
   }
 
-  // 初〜上級 汎用パズル生成
   function buildBasicStage(level, rand) {
     for (let attempt = 0; attempt < 25; attempt++) {
       const grid = createGrid();
 
-      // 骨格は壊れない通常ハシゴで確保
       for (let r = 1; r < ROWS; r++) {
         const pool = [];
         for (let c = 0; c < COLS; c++) pool.push(c);
@@ -315,7 +308,6 @@
     return buildIntroStage(level, rand);
   }
 
-  // 鉄柱落とし特化パズル
   function buildPillarStage(level, rand) {
     const grid = createGrid();
     const cols = [];
@@ -355,7 +347,6 @@
     };
   }
 
-  // あえて落とされる（State 10 被弾落下）ワープ特化パズル
   function buildKnockdownWarpStage(level, rand) {
     const grid = createGrid();
     const startRow = randInt(1, 3, rand);
@@ -384,7 +375,6 @@
     };
   }
 
-  // 通常Phase番号リスト（4の倍数＝ボーナス面を除く 75面）
   const NORMAL_PHASES = [];
   for (let p = 0; p < 100; p++) {
     if ((p + 1) % 4 !== 0) NORMAL_PHASES.push(p);
@@ -406,7 +396,6 @@
       const ram = nes.ram;
       nes.reset();
 
-      // 起動後タイトル表示まで回してから Start を押して 1P ゲームへ入る
       for (let f = 0; f < 60; f++) nes.frame(0);
 
       let started = false;
@@ -421,11 +410,10 @@
         }
       }
       if (!started) {
-        throw new Error("ROMのタイトル画面からゲーム開始へ遷移できませんでした");
+        throw new Error("ROMのタイトル画面からゲーム開始へ遷移できませんでした ($37=" + ram[0x0037] + ")");
       }
 
-      // $38 === 2 (マップ準備の直前) をキャプチャ
-      for (let f = 0; f < 120; f++) {
+      for (let f = 0; f < 240; f++) {
         if (ram[0x0037] === 0 && ram[0x0038] === 2) {
           this.snapBeforePhase = nes.saveFastSnapshot();
           break;
@@ -433,19 +421,19 @@
         nes.frame(0);
       }
       if (!this.snapBeforePhase) {
-        throw new Error("Phaseロード直前ステート ($38==2) の取得に失敗しました");
+        throw new Error("Phaseロード直前ステート ($38==2) の取得に失敗しました ($38=" + ram[0x0038] + ")");
       }
 
-      // そのまま Phase 1 ($38 === 5) まで進めてカスタム面用のベースを取得
-      for (let f = 0; f < 600; f++) {
-        if (ram[0x0037] === 0 && ram[0x0038] === 5) {
+      // $38 === 4 (メインプレイループ) かつ $42 === 3 (開始演出完了) まで進めてベースを取得
+      for (let f = 0; f < 1800; f++) {
+        if (ram[0x0037] === 0 && ram[0x0038] === 4 && ram[0x0042] === 3) {
           this.snapPlayBase = nes.saveFastSnapshot();
           break;
         }
         nes.frame(0);
       }
       if (!this.snapPlayBase) {
-        throw new Error("プレイ開始状態 ($38==5) への到達に失敗しました");
+        throw new Error("プレイ開始状態 ($38==4, $42==3) への到達に失敗しました ($37=" + ram[0x0037] + ", $38=" + ram[0x0038] + ", $42=" + ram[0x0042] + ")");
       }
     }
 
@@ -461,9 +449,9 @@
       nes.loadFastSnapshot(this.snapBeforePhase);
       ram[0x0092] = phaseIdx & 0xFF;
       let ok = false;
-      for (let f = 0; f < 600; f++) {
+      for (let f = 0; f < 1800; f++) {
         nes.frame(0);
-        if (ram[0x0037] === 0 && ram[0x0038] === 5) {
+        if (ram[0x0037] === 0 && ram[0x0038] === 4 && ram[0x0042] === 3) {
           ok = true;
           break;
         }
@@ -506,12 +494,12 @@
       ram[0x005F] = spec.hasFireball ? 1 : 0;
       ram[0x0055] = 0xFF;
       ram[0x0037] = 0;
-      ram[0x0038] = 5;
+      ram[0x0038] = 4;
+      ram[0x0042] = 3;
       ram[0x0018] = 0;
       ram[0x001A] = 0;
       ram[0x001C] = 0;
 
-      // マリオ ($0300..$031F)
       ram.fill(0, 0x0300, 0x0320);
       const p = spec.player;
       const py = (p.row + 1) * 32;
@@ -524,7 +512,6 @@
       ram[0x0313] = ram[0x0315];
       ram[0x0314] = ram[0x0316];
 
-      // 親方 ($0320..$033F)
       ram.fill(0, 0x0320, 0x0340);
       if (spec.hunter) {
         const h = spec.hunter;
@@ -541,10 +528,9 @@
         ram[0x0320] = 0xFF;
       }
 
-      // ザコ敵 ($0340..$03CF)
       ram.fill(0, 0x0340, 0x03D0);
       for (let off = 0x40; off < 0xD0; off += 0x18) {
-        ram[0x0300 + off] = 0x0D; // 未使用スロット
+        ram[0x0300 + off] = 0x0D;
       }
       const enemies = spec.enemies || [];
       ram[0x0053] = 0x40 + Math.min(6, enemies.length) * 0x18;
@@ -564,7 +550,6 @@
         ram[0x0314 + off] = ram[0x0316 + off];
       }
 
-      // 火の玉 ($03D0..$03E7)
       ram.fill(0, 0x03D0, 0x03E8);
       ram[0x03D0] = 0x03;
       ram[0x03D6] = 0xFF;
@@ -581,12 +566,10 @@
       const lvl = this.level;
       const r = this.rand();
 
-      // 1. 超初級：まずはハシゴ＆壁壊しの基礎
       if (lvl < 0.15) {
         return this.loadCustomStage(buildIntroStage(lvl, this.rand));
       }
 
-      // 2. 原作の実ステージ（難易度に応じて序盤Phase〜全75通常Phaseまで解放）
       const realProb = lvl < 0.35 ? 0.18 : (lvl < 0.65 ? 0.35 : 0.45);
       if (r < realProb) {
         let maxIdx = 12;
@@ -596,7 +579,6 @@
         return this.loadRealPhase(pIdx);
       }
 
-      // 3. ギミック特化ステージ
       const sp = this.rand();
       if (lvl >= 0.32 && sp < 0.30) {
         if (lvl < 0.50 || this.rand() < 0.55) {
@@ -605,7 +587,6 @@
         return this.loadCustomStage(buildKnockdownWarpStage(lvl, this.rand));
       }
 
-      // 4. 汎用ランダムパズル
       return this.loadCustomStage(buildBasicStage(lvl, this.rand));
     }
   }
