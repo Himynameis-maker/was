@@ -9,7 +9,6 @@
   const NUM_ACTIONS = 6; // 0:NOOP, 1:RIGHT, 2:LEFT, 3:DOWN, 4:UP, 5:HAMMER(B)
   const MAX_FRAME_SKIP = 4;
 
-  // MiniNES の入力ビット順: 0:A(1), 1:B(2), 2:SEL(4), 3:START(8), 4:UP(16), 5:DOWN(32), 6:LEFT(64), 7:RIGHT(128)
   const NES_A = 1;
   const NES_B = 2;
   const NES_START = 8;
@@ -21,8 +20,6 @@
   const ACTION_TO_BITS = [0, NES_RIGHT, NES_LEFT, NES_DOWN, NES_UP, NES_B];
   const ACTION_NAMES = ["NOOP", "RIGHT", "LEFT", "DOWN", "UP", "HAMMER"];
 
-  // マリオ State ($0300) スロット: 0:待機, 1:歩行, 2:はしご, 3:進入離脱, 4:ハンマー, 5:落下,
-  // 6:連続切替, 7:ミス落下, 8:穴飛, 9:はしご飛, 10:被弾落下, 11:スタン, 15/16:ドラム缶捕獲/閉じ込め
   const STATE_SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
   function isNesClearTarget(t) {
@@ -112,7 +109,6 @@
     let nearestTargetDx = 0;
     let nearestTargetDy = 0;
 
-    // 1. マップ ($0500..$057F) とタイマー ($0580..$05FF) のエンコード
     for (let r = 0; r < MAX_ROWS; r++) {
       for (let xIdx = 0; xIdx < MAX_COLS; xIdx++) {
         const dc = xIdx - CENTER_COL;
@@ -167,13 +163,12 @@
           putGrid(9, r, xIdx, 0.4);
         }
 
-        // ch10: マリオに対する危険エフェクト（爆風・崩壊煙・ドア開き始め・鉄柱崩壊）
         if ((t & 0x80) === 0 && t >= 0x10 && t <= 0x7F) {
           const nib = t & 0xF0;
           const stage = t & 0x07;
           const byEnemySide = (t & 0x08) !== 0;
           if (t === 0x31) {
-            putGrid(10, r, xIdx, 1.0); // 無差別爆風
+            putGrid(10, r, xIdx, 1.0);
           } else if (nib === 0x30) {
             putGrid(10, r, xIdx, byEnemySide ? 1.0 : 0.4);
           } else if (stage >= 2 && byEnemySide) {
@@ -189,10 +184,8 @@
       }
     }
 
-    // 2. ch11: マリオ位置
     putGrid(11, pRow, CENTER_COL, 1.0);
 
-    // 3. ch12: 親方位置 ($0320)
     const hState = ram[0x0320];
     const hunterExists = hState !== 0xFF;
     let hunterDisabled = 0.0;
@@ -206,7 +199,6 @@
       putGrid(12, hr, hx, isDis ? 0.35 : 1.0);
     }
 
-    // 4. ch13..15: ザコ敵 (最大6体: $40, $58, $70, $88, $A0, $B8)
     const endSlot = ram[0x0053];
     const allBackStop = (ram[0x0317] & 0x08) !== 0;
     let nearestEnemyDist = 1.0;
@@ -228,7 +220,6 @@
           putGrid(15, er, exGrid, Math.max(grid[15 * planeSize + (er << 4) + exGrid], inactive ? 0.4 : 1.0));
         } else {
           putGrid(13, er, exGrid, Math.max(grid[13 * planeSize + (er << 4) + exGrid], inactive ? 0.25 : 1.0));
-          // 速度マスク(1のビット数/8)を危険度・速さ特徴として記録
           let mask = ram[0x0304 + off];
           let bits = 0;
           for (let b = 0; b < 8; b++) { bits += (mask & 1); mask >>>= 1; }
@@ -245,7 +236,6 @@
       }
     }
 
-    // 5. ch16: 火の玉 ($03D0)
     const fbState = ram[0x03D0];
     let fireballSameRow = 0.0;
     let fireballRelX = 0.0;
@@ -262,7 +252,6 @@
       fireballRelX = Math.max(-1.0, Math.min(1.0, dx / 8.0));
     }
 
-    // 6. スカラー特徴 (SCALAR_DIM = 38)
     scalar[0] = (px & 0x0F) / 15.0;
     scalar[1] = (py & 0x1F) / 31.0;
     scalar[2] = (ram[0x0308] & 1) ? 1.0 : -1.0;
@@ -313,9 +302,9 @@
   }
 
   function isNesEpisodeEnded(ram) {
-    if (ram[0x004C] !== 0) return true; // クリア
+    if (ram[0x004C] !== 0) return true;
     const st = ram[0x0300];
-    if (st === 7 || st === 16 || ram[0x0305] !== 0) return true; // ミス / ドラム缶閉じ込め
+    if (st === 7 || st === 16 || ram[0x0305] !== 0) return true;
     return false;
   }
 
@@ -338,7 +327,7 @@
     for (let i = 0; i < maxSkip; i++) {
       let bits = ACTION_TO_BITS[act];
       if (act === 5) {
-        const prevBtnHeld = (ram[0x0018] & 0xC0) !== 0; // NES RAM $18 の A/B 押下継続状態
+        const prevBtnHeld = (ram[0x0018] & 0xC0) !== 0;
         if (prevBtnHeld && !sawHammerReset) {
           bits = 0;
           sawHammerReset = true;
@@ -376,7 +365,6 @@
     };
   }
 
-  // 純粋JSニューラルネット推論器 (PyTorch Actor-GRU と完全一致)
   function toF32(arr) {
     if (!arr) return null;
     return arr instanceof Float32Array ? arr : new Float32Array(arr);
@@ -598,19 +586,17 @@
       this.lastAction = 0;
     }
 
-    // ブラウザ側の frame() ループから毎フレーム呼ばれ、現在フレームの入力ビットを返す
     getBitsForFrame(ram) {
       if (!this.enabled || !this.net.loaded || !ram) return 0;
 
-      // プレイ画面 ($37 === 0 && $38 === 5) 以外では自動待機
-      if (ram[0x0037] !== 0 || ram[0x0038] !== 5) {
+      // プレイ中 ($37 === 0 && $38 === 4 && $42 === 3) 以外では待機
+      if (ram[0x0037] !== 0 || ram[0x0038] !== 4 || ram[0x0042] !== 3) {
         this._lastPhase = ram[0x0092];
         this._lastClear = ram[0x004C];
         this._subFrame = 0;
         return 0;
       }
 
-      // クリア後やミス後の新規開始を検知して自動リセット
       if (ram[0x0092] !== this._lastPhase || (this._lastClear !== 0 && ram[0x004C] === 0)) {
         this.resetEpisode(ram);
       }
@@ -643,8 +629,8 @@
 
       let bits = ACTION_TO_BITS[this._pendingAction] || 0;
       if (this._pendingAction === 5) {
-        const prevHeld = (ram[0x0018] & 0xC0) !== 0;
-        if (prevHeld && !this._sawHammerReset) {
+        const prevBtnHeld = (ram[0x0018] & 0xC0) !== 0;
+        if (prevBtnHeld && !this._sawHammerReset) {
           bits = 0;
           this._sawHammerReset = true;
         } else if (this._subFrame > 0 && !this._sawHammerReset) {
