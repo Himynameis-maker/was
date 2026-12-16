@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Mini NES Play</title>
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+html,body{margin:0;height:100%;background:#111;color:#ddd;font:14px -apple-system,sans-serif;overscroll-behavior:none}
+body{display:flex;flex-direction:column;align-items:center;padding:env(safe-area-inset-top) 8px env(safe-area-inset-bottom)}
+#scr{position:relative;width:max(200px,min(100%,calc((100dvh - 330px)*1.0667)));max-width:960px;margin-top:6px}
+canvas{display:block;width:100%;image-rendering:pixelated;background:#000}
+#msg{position:absolute;left:8px;right:8px;bottom:8px;z-index:12;font-size:12px;color:#8f8;padding:5px 8px;border-radius:8px;background:rgba(0,0,0,.65);text-align:center;pointer-events:none;transition:opacity .3s}
+#msg.hide{opacity:0}
+#bar{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;width:100%}
+#bar .b,#bar button{display:flex;align-items:center;justify-content:center;padding:11px 2px;font-size:13px;white-space:nowrap;text-align:center}
+#opt{display:flex;align-items:center;gap:10px;width:100%;padding:12px 0 0;font-size:12px;color:#aaa}
+#opt span{flex:none}#opt input{flex:1;min-width:0;accent-color:#3a8a55}#opt b{flex:none;width:38px;text-align:right;font-weight:400}
+#aibtn{position:absolute;top:6px;right:46px;z-index:5;height:34px;padding:0 10px;border-radius:17px;background:#2a2a2e;border:1px solid #777;font-size:12px;font-weight:700;opacity:.7}
+#aibtn.on{background:#2f6fed!important;border-color:#6ca0ff;opacity:1}
+#pbtn{position:absolute;top:6px;right:6px;z-index:5;width:34px;height:34px;padding:0;border-radius:50%;background:#2a2a2e;border:1px solid #777;opacity:.55}
+#pbtn:hover{opacity:1}
+#pop{display:none;position:absolute;top:46px;right:6px;z-index:11;width:min(340px,calc(100% - 12px));background:#1b1b1e;border:1px solid #555;border-radius:14px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.6);max-height:calc(100dvh - 70px);overflow:auto}
+#pop.show{display:block}
+#ov{display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:10}#ov.show{display:block}
+#airow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;padding-top:10px;border-top:1px solid #333;font-size:12px}
+#airow .b,#airow select{padding:7px 10px;font-size:12px;border-radius:8px;background:#2a2a2e;color:#eee;border:1px solid #444}
+#aist{color:#9ba7be;font-size:11px;margin-left:auto}
+#kc{margin-top:12px}#kh{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#aaa;margin-bottom:6px}#kh button{padding:5px 10px;font-size:12px}
+#kl{display:grid;grid-template-columns:1fr 1fr;gap:6px}#kl button{padding:9px 4px;font-size:12px}
+#hint{margin-top:12px;font-size:11px;color:#999;line-height:1.6}
+.b,button{background:#2a2a2e;color:#eee;border:1px solid #444;border-radius:10px;padding:10px 12px;font:inherit}
+.b:active,button:active,.on{background:#3a8a55!important}
+#ctl{margin-top:auto;width:100%;max-width:520px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;row-gap:20px;padding:8px 14px 16px}
+#dp{flex:none;width:150px;height:150px;position:relative;touch-action:none;border-radius:50%;background:#222226;border:2px solid #444}
+#ring{position:absolute;left:50%;top:50%;width:30%;height:30%;transform:translate(-50%,-50%);border:1px dashed #6a6a72;border-radius:50%;pointer-events:none}
+#kn{position:absolute;left:50%;top:50%;width:62px;height:62px;margin:-31px 0 0 -31px;border-radius:50%;background:#3a3a40;border:2px solid #666;pointer-events:none}
+#dp.act #kn{background:#3a8a55}
+#dp i{position:absolute;color:#555;font-style:normal;pointer-events:none;font-size:13px}
+#mid{order:3;width:100%;display:flex;justify-content:center;gap:32px}#mid button{font-size:13px;padding:14px 28px;border-radius:20px;touch-action:none}
+#ab{flex:none;display:flex;gap:14px;transform:rotate(-15deg)}
+#ab button{width:68px;height:68px;border-radius:50%;font-size:20px;font-weight:700;touch-action:none}
+</style></head><body>
+<div id="scr"><canvas id="c" width="256" height="240"></canvas>
+<div id="msg">右上のボタンを押してROMを選んでください</div>
+<button id="aibtn" type="button">AI:OFF</button>
+<button id="pbtn" aria-label="メニュー"></button>
+<div id="pop">
+<div id="bar">
+<label class="b">ROM選択<input type="file" id="f" hidden></label>
+<button id="sv">State保存</button><button id="ld">State読込</button>
+<button id="rs">リセット</button><button id="ex">State書出</button>
+<label class="b">State取込<input type="file" id="im" hidden></label>
+</div>
+<div id="opt"><span>反応位置(小=敏感)</span><input type="range" id="th" min="10" max="70" value="30"><b id="thv">30%</b></div>
+<div id="airow">
+<label class="b">AI重みJSON<input type="file" id="aif" accept=".json,application/json" hidden></label>
+<select id="aipol"><option value="greedy">最善手(確定)</option><option value="sample">やや探索</option></select>
+<span id="aist">重み未読込</span>
+</div>
+<div id="kc"><div id="kh"><span>キー設定(キーボード)</span><button id="kr">初期化</button></div><div id="kl"></div></div>
+<div id="hint">WASD・矢印=十字 / 左クリック=B / 右クリック=A<br>ボタンを押してからキーを押すと割り当て / Esc=キャンセル</div>
+</div></div>
+<div id="ov"></div>
+<div id="ctl">
+<div id="dp"><i style="left:46%;top:4%">▲</i><i style="left:46%;bottom:4%">▼</i><i style="left:5%;top:42%">◀</i><i style="right:5%;top:42%">▶</i><div id="ring"></div><div id="kn"></div></div>
+<div id="mid"><button data-k="4">SELECT</button><button data-k="8">START</button></div>
+<div id="ab"><button data-k="2">B</button><button data-k="1">A</button></div>
+</div>
+<script src="./nes_rl/ai_nes_core.js"></script>
+<script>
+'use strict';
+const $=s=>document.querySelector(s),cv=$('#c'),x2=cv.getContext('2d'),img=x2.createImageData(256,240),fb=new Uint32Array(img.data.buffer);
+let tmr=0;
+const toast=s=>{const m=$('#msg');m.textContent=s;m.classList.remove('hide');clearTimeout(tmr);tmr=setTimeout(()=>m.classList.add('hide'),2800)};
+const PAL=[0x666666,0x002A88,0x1412A7,0x3B00A4,0x5C007E,0x6E0040,0x6C0600,0x561D00,0x333500,0x0B4800,0x005200,0x004F08,0x00404D,0,0,0,
+0xADADAD,0x155FD9,0x4240FF,0x7527FE,0xA01ACC,0xB71E7B,0xB53120,0x994E00,0x6B6D00,0x388700,0x0C9300,0x008F32,0x007C8D,0,0,0,
+0xFFFEFF,0x64B0FF,0x9290FF,0xC676FF,0xF36AFF,0xFE6ECC,0xFE8170,0xEA9E22,0xBCBE00,0x88D800,0x5CE430,0x45E082,0x48CDDE,0x4F4F4F,0,0,
+0xFFFEFF,0xC0DFFF,0xD3D2FF,0xE8C8FF,0xFBC2FF,0xFEC4EA,0xFECCC5,0xF7D8A5,0xE4E594,0xCFEF96,0xBDF4AB,0xB3F3CC,0xB5EBF2,0xB8B8B8,0,0];
+const pc32=PAL.map(h=>0xFF000000|(h&255)<<16|(h>>8&255)<<8|h>>16);
+const MIRS=[[0,0,1024,1024],[0,1024,0,1024],[0,0,0,0],[1024,1024,1024,1024],[0,1024,2048,3072]];
+let ram=new Uint8Array(2048),nt=new Uint8Array(4096),oam=new Uint8Array(256),pal=new Uint8Array(32),sram=new Uint8Array(8192),
+prg,chr,chrRam,map,np8,nc1,four,mir0,mir,pb=[0,0,0,0],cb=[0,0,0,0,0,0,0,0],ntmap=MIRS[0],mr=new Array(16).fill(0),
+A=0,X=0,Y=0,S=0,P=0,pc=0,cyc=0,tgt=0,nmi=0,irq=0,cx=0,
+ctrl=0,mask=0,st=0,v=0,t=0,fx=0,w=0,oa=0,buf=0,pidx=0,strobe=0,rom=0,rkey='',
+bg=new Uint8Array(256),sb=new Uint8Array(256),kb=0,bt=0,dk=0,ms=0,spd=0,mem={};
+
+const NesAI = window.NesBreakerAI || {};
+const aiCtrl = typeof NesAI.NesAIController === 'function'
+  ? new NesAI.NesAIController({ greedy: true, temperature: 0.4 })
+  : null;
+
+function updateAiUI(){
+ if(!aiCtrl){$('#aibtn').style.display='none';return}
+ const hasW=aiCtrl.hasWeights(),on=hasW&&aiCtrl.enabled;
+ $('#aibtn').textContent=on?'AI:ON':'AI:OFF';
+ $('#aibtn').classList.toggle('on',on);
+ $('#aist').textContent=hasW?(on?'読込済・稼働中':'読込済・停止中'):'重み未読込';
+}
+
+/* ---------- mapper ---------- */
+const sp8=(i,b)=>pb[i]=b%np8*8192,sc1=(i,b)=>cb[i]=b%nc1*1024;
+function mu(){
+ const l=np8-1;let i;
+ if(map==1){const c=mr[1],m=c>>2&3,p=mr[4]&15;
+  if(m<2)for(i=0;i<4;i++)sp8(i,(p&14)*2+i);
+  else if(m==2){sp8(0,0);sp8(1,1);sp8(2,p*2);sp8(3,p*2+1)}
+  else{sp8(0,p*2);sp8(1,p*2+1);sp8(2,l-1);sp8(3,l)}
+  for(i=0;i<8;i++)sc1(i,c&16?(i<4?mr[2]*4+i:mr[3]*4+i-4):(mr[2]&30)*4+i);
+  mir=[2,3,1,0][c&3]}
+ else if(map==4){const c=mr[0],R=mr.slice(1,9),f=c>>6&1;
+  sp8(f?2:0,R[6]);sp8(1,R[7]);sp8(f?0:2,l-1);sp8(3,l);
+  const b=[R[0]&254,R[0]|1,R[1]&254,R[1]|1,R[2],R[3],R[4],R[5]];
+  for(i=0;i<8;i++)sc1(i,c&128?b[(i+4)&7]:b[i]);
+  mir=mr[9]&1?0:1}
+ else if(map==2){const b=mr[0]*2;sp8(0,b);sp8(1,b+1);sp8(2,l-1);sp8(3,l);for(i=0;i<8;i++)sc1(i,i);mir=mir0}
+ else if(map==3){for(i=0;i<4;i++)sp8(i,i);for(i=0;i<8;i++)sc1(i,mr[0]*8+i);mir=mir0}
+ else if(map==7){for(i=0;i<4;i++)sp8(i,(mr[0]&7)*4+i);for(i=0;i<8;i++)sc1(i,i);mir=2+(mr[0]>>4&1)}
+ else{for(i=0;i<4;i++)sp8(i,i);for(i=0;i<8;i++)sc1(i,i);mir=mir0}
+ ntmap=MIRS[four?4:mir]}
+function mw(a,d){
+ if(map==1){if(d&128){mr[0]=16;mr[1]|=12}else{const f=mr[0]&1;mr[0]=mr[0]>>1|(d&1)<<4;if(f){mr[1+(a>>13&3)]=mr[0];mr[0]=16}}}
+ else if(map==4){const e=a&1;switch(a>>13&3){
+  case 0:if(e)mr[1+(mr[0]&7)]=d;else mr[0]=d;break;
+  case 1:if(!e)mr[9]=d;break;
+  case 2:if(e){mr[11]=0;mr[12]=1}else mr[10]=d;break;
+  case 3:if(e)mr[13]=1;else{mr[13]=0;irq=0}}}
+ else mr[0]=d;
+ mu()}
+function m3(){if(mr[11]==0||mr[12]){mr[11]=mr[10];mr[12]=0}else mr[11]--;if(mr[11]==0&&mr[13])irq=1}
+
+/* ---------- APU ---------- */
+const LEN=[10,254,20,2,40,4,80,6,160,8,60,10,14,12,26,14,12,16,24,18,48,20,96,22,192,24,72,26,16,28,32,30],
+NP=[4,8,16,32,64,96,128,160,202,254,380,508,762,1016,2034,4068],DU=[0x40,0x60,0x78,0x9F];
+let ch,tri,nse,fcs=0,fc=0,ac=0,cpr=40.58,abuf=new Float32Array(16384),aw=0,ar=0,actx=null,spn=null;
+function apuInit(){
+ ch=[0,1].map(()=>({e:0,l:0,d:0,v:0,k:0,h:0,t:0,p:0,er:0,ed:0,ec:0,sw:0,sr:0,sd:0}));
+ tri={e:0,l:0,h:0,lr:0,lc:0,lf:0,t:0,p:0};
+ nse={e:0,l:0,h:0,k:0,v:0,er:0,ed:0,ec:0,m:0,per:4,sh:1,a:0}}
+function aWr(a,d){
+ if(a<0x4008){const c=ch[a>>2&1],r=a&3;
+  if(r==0){c.d=d>>6;c.h=d>>5&1;c.k=d>>4&1;c.v=d&15}
+  else if(r==1){c.sw=d;c.sr=1}
+  else if(r==2)c.t=c.t&0x700|d;
+  else{c.t=c.t&255|(d&7)<<8;if(c.e)c.l=LEN[d>>3];c.p=0;c.er=1}}
+ else if(a<0x400C){const r=a&3;
+  if(r==0){tri.h=d>>7;tri.lr=d&127}else if(r==2)tri.t=tri.t&0x700|d;
+  else if(r==3){tri.t=tri.t&255|(d&7)<<8;if(tri.e)tri.l=LEN[d>>3];tri.lf=1}}
+ else if(a<0x4010){
+  if(a==0x400C){nse.h=d>>5&1;nse.k=d>>4&1;nse.v=d&15}
+  else if(a==0x400E){nse.m=d>>7;nse.per=NP[d&15]}
+  else if(a==0x400F){if(nse.e)nse.l=LEN[d>>3];nse.er=1}}
+ else if(a==0x4015){ch[0].e=d&1;ch[1].e=d>>1&1;tri.e=d>>2&1;nse.e=d>>3&1;
+  [ch[0],ch[1],tri,nse].forEach(c=>{if(!c.e)c.l=0})}
+ else if(a==0x4017){fc=0;fcs=0}}
+function env(c){if(c.er){c.er=0;c.ec=15;c.ed=c.v}else if(c.ed==0){c.ed=c.v;if(c.ec)c.ec--;else if(c.h)c.ec=15}else c.ed--}
+function swp(c,i){const s=c.sw&7;
+ if(c.sd==0&&(c.sw&0x80)&&s){const d=c.t>>s,n=c.t+((c.sw&8)?-d-(i^1):d);if(c.t>=8&&n<=0x7FF&&n>=0)c.t=n}
+ if(c.sd==0||c.sr){c.sd=c.sw>>4&7;c.sr=0}else c.sd--}
+function fs(){fcs=fcs+1&3;ch.forEach(env);env(nse);
+ if(tri.lf)tri.lc=tri.lr;else if(tri.lc)tri.lc--;if(!tri.h)tri.lf=0;
+ if(fcs&1){[ch[0],ch[1],nse,tri].forEach(c=>{if(!c.h&&c.l)c.l--});ch.forEach(swp)}}
+function smp(){let o=0;
+ for(const c of ch)if(c.e&&c.l&&c.t>=8){c.p=(c.p+cpr/(2*(c.t+1)))%8;if(DU[c.d]>>(7-(c.p|0))&1)o+=0.00752*(c.k?c.v:c.ec)}
+ if(tri.e&&tri.l&&tri.lc&&tri.t>1){tri.p=(tri.p+cpr/(tri.t+1))%32;const s=tri.p|0;o+=0.00851*(s<16?15-s:s-16)}
+ if(nse.e&&nse.l){nse.a+=cpr;while(nse.a>=nse.per){nse.a-=nse.per;const f=(nse.sh&1)^(nse.sh>>(nse.m?6:1)&1);nse.sh=nse.sh>>1|f<<14}
+  if(!(nse.sh&1))o+=0.00494*(nse.k?nse.v:nse.ec)}
+ return o*1.6}
+function apuRun(n){fc+=n;if(fc>=7457){fc-=7457;fs()}
+ if(actx){ac+=n;while(ac>=cpr){ac-=cpr;abuf[aw++&16383]=smp()}}}
+let mel=null,hold=0;
+function ai(){
+ try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback'}catch(_){}
+ if(!actx){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+  actx=new C();cpr=1789773/actx.sampleRate;let last=0;
+  spn=actx.createScriptProcessor(1024,1,1);
+  spn.onaudioprocess=ev=>{const o=ev.outputBuffer.getChannelData(0);if(aw-ar>16000)ar=aw-3000;
+   for(let i=0;i<o.length;i++)o[i]=ar<aw?(last=abuf[ar++&16383]):last};
+  const gz=actx.createGain();gz.gain.value=0;
+  let md=null;try{if(window.MediaStream&&actx.createMediaStreamDestination)md=actx.createMediaStreamDestination()}catch(_){}
+  if(md){spn.connect(md);spn.connect(gz);gz.connect(actx.destination);
+   mel=new Audio();mel.srcObject=md.stream;mel.setAttribute('playsinline','');
+   mel.addEventListener('pause',()=>{hold=1});mel.addEventListener('play',()=>{hold=0})}
+  else spn.connect(actx.destination);
+  try{if(navigator.mediaSession)navigator.mediaSession.metadata=new MediaMetadata({title:'Mini NES Play',artist:'NES'})}catch(_){}}
+ if(actx.state!='running')actx.resume();
+ if(mel&&mel.paused)mel.play().catch(()=>{})}
+
+/* ---------- bus ---------- */
+const pa=a=>{a&=31;return a&3?a:a&15},
+pv=a=>a<0x2000?chr[cb[a>>10]+(a&0x3FF)]:nt[ntmap[a>>2*5&3]+(a&0x3FF)];
+function pr(r){
+ if(r==2){const s=st;st&=0x7F;w=0;return s}
+ if(r==4)return oam[oa];
+ if(r==7){const a=v&0x3FFF;let o;
+  if(a>=0x3F00){o=pal[pa(a)];buf=nt[ntmap[a>>10&3]+(a&0x3FF)]}else{o=buf;buf=pv(a)}
+  v=v+(ctrl&4?32:1)&0x7FFF;return o}
+ return 0}
+function pw(r,d){
+ if(r==0){const o=ctrl;ctrl=d;t=t&0x73FF|(d&3)<<10;if(d&128&&!(o&128)&&st&128)nmi=1}
+ else if(r==1)mask=d;
+ else if(r==3)oa=d;
+ else if(r==4){oam[oa]=d;oa=oa+1&255}
+ else if(r==5){if(!w){fx=d&7;t=t&0x7FE0|d>>3}else t=t&0x0C1F|(d&7)<<12|(d&0xF8)<<2;w^=1}
+ else if(r==6){if(!w)t=t&0xFF|(d&0x3F)<<8;else{t=t&0x7F00|d;v=t}w^=1}
+ else if(r==7){const a=v&0x3FFF;
+  if(a<0x2000){if(chrRam)chr[cb[a>>10]+(a&0x3FF)]=d}
+  else if(a<0x3F00)nt[ntmap[a>>10&3]+(a&0x3FF)]=d;
+  else pal[pa(a)]=d&63;
+  v=v+(ctrl&4?32:1)&0x7FFF}}
+function rd(a){
+ if(a<0x2000)return ram[a&0x7FF];
+ if(a>=0x8000)return prg[pb[a>>13&3]+(a&0x1FFF)];
+ if(a<0x4000)return pr(a&7);
+ if(a>=0x6000)return sram[a&0x1FFF];
+ if(a==0x4016){const r=pidx<8?(kb|bt|dk|ms|spd)>>pidx&1:1;if(!strobe)pidx++;return r|0x40}
+ if(a==0x4015)return (ch[0].l>0)|(ch[1].l>0)<<1|(tri.l>0)<<2|(nse.l>0)<<3;
+ return 0}
+function wr(a,d){
+ if(a<0x2000){ram[a&0x7FF]=d;return}
+ if(a<0x4000){pw(a&7,d);return}
+ if(a>=0x8000){mw(a,d);return}
+ if(a>=0x6000){sram[a&0x1FFF]=d;return}
+ if(a==0x4014){const b=d<<8;for(let i=0;i<256;i++)oam[oa+i&255]=rd(b+i);cyc+=513;return}
+ if(a==0x4016){strobe=d&1;if(strobe)pidx=0;return}
+ if(a>=0x4000&&a<=0x4017)aWr(a,d)}
+
+/* ---------- CPU ---------- */
+const push=d=>{ram[0x100|S]=d;S=S-1&255},pop=()=>{S=S+1&255;return ram[0x100|S]};
+const zn=d=>{P=P&0x7D|d&0x80|(d?0:2)};
+function adc(d){const s=A+d+(P&1);P=P&~0x41|(s>255?1:0)|(((A^s)&(d^s)&0x80)?0x40:0);A=s&255;zn(A)}
+function cmp(r,d){P=P&~1|(r>=d?1:0);zn(r-d&255)}
+function sh(a,d){const c=P&1;let r;
+ switch(a){
+  case 0:P=P&~1|d>>7;r=d<<1&255;break;
+  case 1:P=P&~1|d>>7;r=(d<<1|c)&255;break;
+  case 2:P=P&~1|d&1;r=d>>1;break;
+  case 3:P=P&~1|d&1;r=d>>1|c<<7;break;
+  case 6:r=d-1&255;break;
+  default:r=d+1&255}
+ zn(r);return r}
+function am(m){
+ switch(m){
+  case 0:{const z=rd(pc++)+X&255;return rd(z)|rd(z+1&255)<<8}
+  case 1:return rd(pc++);
+  case 2:return pc++;
+  case 3:{const a=rd(pc)|rd(pc+1)<<8;pc+=2;return a}
+  case 4:{const z=rd(pc++),a=rd(z)|rd(z+1&255)<<8,r=a+Y&0xFFFF;if((a^r)&0xFF00)cx=1;return r}
+  case 5:return rd(pc++)+X&255;
+  case 6:{const a=rd(pc)|rd(pc+1)<<8;pc+=2;const r=a+Y&0xFFFF;if((a^r)&0xFF00)cx=1;return r}
+  case 7:{const a=rd(pc)|rd(pc+1)<<8;pc+=2;const r=a+X&0xFFFF;if((a^r)&0xFF00)cx=1;return r}
+  default:return rd(pc++)+Y&255}}
+function step(){
+ if(nmi){nmi=0;push(pc>>8);push(pc&255);push(P&~16|32);P|=4;pc=rd(0xFFFA)|rd(0xFFFB)<<8;cyc+=7;return}
+ if(irq&&!(P&4)){push(pc>>8);push(pc&255);push(P&~16|32);P|=4;pc=rd(0xFFFE)|rd(0xFFFF)<<8;cyc+=7;return}
+ const op=rd(pc++),c=op&3,b=op>>2&7,a=op>>5;let ea,d;cx=0;
+ if(c==1){
+  ea=am(b);
+  if(a==4){if(b!=2)wr(ea,A);cyc+=[6,3,2,5,6,4,5,5][b]}
+  else{d=rd(ea);
+   switch(a){case 0:A|=d;zn(A);break;case 1:A&=d;zn(A);break;case 2:A^=d;zn(A);break;case 3:adc(d);break;case 5:A=d;zn(A);break;case 6:cmp(A,d);break;default:adc(d^255)}
+   cyc+=[6,3,2,4,5,4,4,4][b]+cx}}
+ else if(c==2){
+  if(b==2){cyc+=2;
+   if(a<4)A=sh(a,A);else if(a==4){A=X;zn(A)}else if(a==5){X=A;zn(X)}else if(a==6){X=X-1&255;zn(X)}}
+  else if(b==0){cyc+=2;if(op==0xA2){X=rd(pc++);zn(X)}else pc++}
+  else if(b==6){cyc+=2;if(op==0x9A)S=X;else if(op==0xBA){X=S;zn(X)}}
+  else if(b==4)cyc+=2;
+  else{ea=am(b==1?1:b==3?3:b==5?(a==4||a==5?8:5):(a==5?6:7));
+   if(a==4){wr(ea,X);cyc+=[0,3,0,4,0,4,0,5][b]}
+   else if(a==5){X=rd(ea);zn(X);cyc+=[0,3,0,4,0,4,0,4][b]+cx}
+   else{d=sh(a,rd(ea));wr(ea,d);cyc+=[0,5,0,6,0,6,0,7][b]}}}
+ else if(c==0){
+  if(b==4){let o=rd(pc++);o=o<<24>>24;cyc+=2;
+   if(!!(P&[128,64,1,2][a>>1])==!!(a&1)){cyc++;const n=pc+o;if((n^pc)&0xFF00)cyc++;pc=n&0xFFFF}}
+  else if(b==0){cyc+=2;
+   switch(a){
+    case 0:pc++;push(pc>>8);push(pc&255);push(P|48);P|=4;pc=rd(0xFFFE)|rd(0xFFFF)<<8;cyc+=5;break;
+    case 1:{const ra=pc+1;push(ra>>8);push(ra&255);pc=rd(pc)|rd(pc+1)<<8;cyc+=4;break}
+    case 2:P=pop()&0xEF|0x20;pc=pop()|pop()<<8;cyc+=4;break;
+    case 3:pc=((pop()|pop()<<8)+1)&0xFFFF;cyc+=4;break;
+    case 4:pc++;break;
+    case 5:Y=rd(pc++);zn(Y);break;
+    case 6:cmp(Y,rd(pc++));break;
+    default:cmp(X,rd(pc++))}}
+  else if(b==2){cyc+=2;
+   switch(a){
+    case 0:push(P|48);cyc++;break;
+    case 1:P=pop()&0xEF|0x20;cyc+=2;break;
+    case 2:push(A);cyc++;break;
+    case 3:A=pop();zn(A);cyc+=2;break;
+    case 4:Y=Y-1&255;zn(Y);break;
+    case 5:Y=A;zn(Y);break;
+    case 6:Y=Y+1&255;zn(Y);break;
+    default:X=X+1&255;zn(X)}}
+  else if(b==6){cyc+=2;
+   switch(a){case 0:P&=~1;break;case 1:P|=1;break;case 2:P&=~4;break;case 3:P|=4;break;case 4:A=Y;zn(A);break;case 5:P&=~0x40;break;case 6:P&=~8;break;default:P|=8}}
+  else if(a==2&&b==3){pc=rd(pc)|rd(pc+1)<<8;cyc+=3}
+  else if(a==3&&b==3){const p=rd(pc)|rd(pc+1)<<8;pc=rd(p)|rd(p&0xFF00|p+1&255)<<8;cyc+=5}
+  else{ea=am(b);cyc+=[0,3,0,4,0,4,0,4][b]+cx;
+   if(a==1&&b<4)P=P&~0xC2|rd(ea)&0xC0|((A&rd(ea))?0:2);
+   else if(a==4)wr(ea,Y);
+   else if(a==5){Y=rd(ea);zn(Y)}
+   else if(a==6&&b<4)cmp(Y,rd(ea));
+   else if(a==7&&b<4)cmp(X,rd(ea))}}
+ else{am(b);cyc+=3}}
+const run=n=>{while(cyc<n)step()};
+
+/* ---------- PPU ---------- */
+function incY(){if((v&0x7000)!=0x7000)v+=0x1000;else{v&=~0x7000;let y=(v&0x3E0)>>5;if(y==29){y=0;v^=0x800}else if(y==31)y=0;else y++;v=v&~0x3E0|y<<5}}
+function line(y){
+ const o=y*256,gm=mask&1?0x30:0x3F;let hx=-1;
+ if(!(mask&0x18)){fb.fill(pc32[pal[0]&gm],o,o+256);return -1}
+ bg.fill(0);sb.fill(0);
+ if(mask&8){
+  let cX=v&31,cY=v>>5&31,ns=v>>10&3;const fy=v>>12&7,pb0=(ctrl&0x10)<<8;
+  for(let k=0;k<33;k++){
+   const nb=ntmap[ns],tl=nt[nb+(cY<<5)+cX],at=nt[nb+0x3C0+(cY>>2<<3)+(cX>>2)],
+   pl=(at>>((cY&2)<<1|cX&2)&3)<<2,ad=pb0+(tl<<4)+fy,bs=cb[ad>>10]+(ad&0x3FF),lo=chr[bs],hi=chr[bs+8];
+   for(let p=0;p<8;p++){const x=k*8+p-fx;if(x>=0&&x<256){const q=(lo>>(7-p)&1)|(hi>>(7-p)&1)<<1;if(q)bg[x]=pl|q}}
+   if(++cX==32){cX=0;ns^=1}}
+  if(!(mask&2))for(let x=0;x<8;x++)bg[x]=0}
+ if(mask&0x10){
+  const h=ctrl&0x20?16:8,sl=[];
+  for(let i=0;i<64;i++){const r=y-oam[i*4]-1;if(r>=0&&r<h){if(sl.length<8)sl.push(i);else st|=0x20}}
+  for(const i of sl){
+   const q=i*4,at=oam[q+2],sx=oam[q+3],tl=oam[q+1];let r=y-oam[q]-1;if(at&0x80)r=h-1-r;
+   const ad=h==8?((ctrl&8)<<9)+(tl<<4)+r:((tl&1)<<12)+((tl&0xFE)<<4)+r+(r&8),
+   bs=cb[ad>>10]+(ad&0x3FF),lo=chr[bs],hi=chr[bs+8];
+   for(let p=0;p<8;p++){const x=sx+p;if(x>255)break;if(sb[x]||(x<8&&!(mask&4)))continue;
+    const bi=at&0x40?p:7-p,cc=(lo>>bi&1)|(hi>>bi&1)<<1;if(!cc)continue;
+    sb[x]=16+((at&3)<<2)+cc|(at&0x20?0x40:0);
+    if(i==0&&hx<0&&x<255&&(bg[x]&3)&&(x>7||(mask&6)==6))hx=x}}}
+ for(let x=0;x<256;x++){const g=bg[x],s=sb[x];let i;
+  if(s&&(!(s&0x40)||!(g&3)))i=s&31;else i=g&3?g:0;
+  fb[o+x]=pc32[pal[i]&gm]}
+ return hx}
+function frame(){
+ const manual=kb|bt|dk|ms;
+ spd=(aiCtrl&&aiCtrl.enabled&&aiCtrl.hasWeights()&&!manual)?aiCtrl.getBitsForFrame(ram):0;
+ for(let sl=0;sl<262;sl++){
+  const on=mask&0x18;
+  if(sl==241){st|=0x80;if(ctrl&0x80)nmi=1}
+  if(sl==261)st&=0x1F;
+  const hx=sl<240?line(sl):-1,base=tgt;tgt+=113.667;
+  if(hx>=0){run(base+hx/3+1);st|=0x40}
+  run(base+87);
+  if(map==4&&on&&(sl<240||sl==261))m3();
+  run(tgt);
+  if(on){if(sl<240){incY();v=v&~0x41F|t&0x41F}else if(sl==261)v=t}
+  apuRun(113.667)}
+ cyc-=tgt;tgt=0}
+
+/* ---------- cart / state ---------- */
+function reset(){
+ ram.fill(0);nt.fill(0);oam.fill(0);pal.fill(0);sram.fill(0);mr.fill(0);if(map==1){mr[0]=16;mr[1]=12}
+ ctrl=mask=st=v=t=fx=w=oa=buf=0;irq=nmi=0;cyc=tgt=0;strobe=0;pidx=0;apuInit();mu();
+ A=X=Y=0;S=0xFD;P=0x24;pc=rd(0xFFFC)|rd(0xFFFD)<<8;
+ if(aiCtrl)aiCtrl.resetEpisode(ram)}
+function boot(b,key){
+ const h=new Uint8Array(b);
+ if(h[0]!=78||h[1]!=69||h[2]!=83||h[3]!=26)return toast('iNES(.nes)ではありません');
+ const m=h[6]>>4|h[7]&0xF0;
+ if(![0,1,2,3,4,7].includes(m))return toast('未対応マッパー: '+m);
+ let o=16+(h[6]&4?512:0);
+ prg=h.slice(o,o+h[4]*16384);o+=h[4]*16384;chrRam=!h[5];
+ chr=chrRam?new Uint8Array(8192):h.slice(o,o+h[5]*8192);
+ map=m;np8=h[4]*2;nc1=chr.length>>10;four=h[6]&8?1:0;mir0=h[6]&1;rkey=key;
+ reset();rom=1;popSet(false);toast('起動: mapper '+m)}
+const b64=u=>{let s='';for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)},
+unb64=(s,u)=>{const b=atob(s);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i)},
+K=()=>'nesst:'+rkey;
+const snap=()=>JSON.stringify({g:map+'_'+prg.length+'_'+chr.length,r:[A,X,Y,S,P,pc,irq,nmi,ctrl,mask,st,v,t,fx,w,oa,buf],m:mr,ram:b64(ram),nt:b64(nt),oam:b64(oam),pal:b64(pal),sr:b64(sram),cr:chrRam?b64(chr):''});
+function save(){
+ if(!rom)return toast('先にROMを読み込んでください');
+ const s=snap();
+ try{localStorage.setItem(K(),s);toast('State保存しました')}catch(_){mem[K()]=s;toast('State保存(このページを閉じるまで有効)')}}
+function load(){
+ if(!rom)return toast('先にROMを読み込んでください');
+ let s=null;try{s=localStorage.getItem(K())}catch(_){}
+ s=s||mem[K()];if(!s)return toast('保存されたStateがありません');
+ try{applyState(s)}catch(_){return toast('Stateが壊れているか、別ROMのものです')}
+ toast('State読込しました')}
+function applyState(s){const o=JSON.parse(s);
+ if(o.g&&o.g!==map+'_'+prg.length+'_'+chr.length)throw 0;
+ [A,X,Y,S,P,pc,irq,nmi,ctrl,mask,st,v,t,fx,w,oa,buf]=o.r;mr=o.m;
+ unb64(o.ram,ram);unb64(o.nt,nt);unb64(o.oam,oam);unb64(o.pal,pal);unb64(o.sr,sram);if(chrRam)unb64(o.cr,chr);
+ cyc=tgt=0;mu();
+ if(aiCtrl)aiCtrl.resetEpisode(ram)}
+async function exportState(){
+ if(!rom)return toast('先にROMを読み込んでください');
+ const name=(rkey.replace(/_\d+$/,'').replace(/\.nes$/i,'')||'nes')+'.state.json',f=new File([snap()],name,{type:'application/json'});
+ try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return toast('共有シートで「ファイルに保存」を選んでください')}}catch(e){if(e&&e.name=='AbortError')return}
+ try{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast('書き出しました: '+name)}catch(_){toast('ファイル書き出しに失敗しました')}}
+function importState(e){const fl=e.target.files[0];e.target.value='';if(!fl)return;if(!rom)return toast('先にROMを読み込んでください');
+ const fr=new FileReader();fr.onload=()=>{try{applyState(fr.result);toast('ファイルからState読込しました')}catch(_){toast('このROM用のStateファイルではありません')}};fr.readAsText(fl)}
+
+/* ---------- UI ---------- */
+$('#f').onchange=e=>{const fl=e.target.files[0];if(!fl)return;const fr=new FileReader();
+ fr.onload=()=>boot(fr.result,fl.name+'_'+fl.size);fr.readAsArrayBuffer(fl);e.target.value=''};
+$('#sv').onclick=save;$('#ld').onclick=load;$('#ex').onclick=exportState;$('#im').onchange=importState;$('#rs').onclick=()=>{if(rom){reset();toast('リセット')}};
+
+$('#aif').onchange=e=>{const fl=e.target.files[0];e.target.value='';if(!fl||!aiCtrl)return;
+ const fr=new FileReader();fr.onload=()=>{try{aiCtrl.loadWeights(JSON.parse(String(fr.result||'')));
+ aiCtrl.enabled=true;aiCtrl.resetEpisode(ram);updateAiUI();popSet(false);toast('AI重みを読み込みました')}catch(err){toast('読込エラー: '+err.message)}};
+ fr.readAsText(fl)};
+$('#aibtn').onclick=()=>{if(!aiCtrl)return;
+ if(!aiCtrl.hasWeights()){$('#aif').click()}
+ else{aiCtrl.enabled=!aiCtrl.enabled;if(aiCtrl.enabled)aiCtrl.resetEpisode(ram);updateAiUI();toast(aiCtrl.enabled?'AI操作 ON':'AI操作 OFF')}};
+$('#aipol').onchange=()=>{if(aiCtrl)aiCtrl.greedy=$('#aipol').value==='greedy'};
+updateAiUI();
+
+document.querySelectorAll('[data-k]').forEach(el=>{const k=+el.dataset.k;
+ el.addEventListener('pointerdown',e=>{e.preventDefault();bt|=k;el.classList.add('on')});
+ ['pointerup','pointercancel','pointerleave'].forEach(n=>el.addEventListener(n,()=>{bt&=~k;el.classList.remove('on')}))});
+const dp=$('#dp'),kn=$('#kn'),rg=$('#ring'),th=$('#th'),thv=$('#thv');let TH=.3;
+try{const q=localStorage.getItem('nesTH');if(q)th.value=q}catch(_){}
+const setTH=()=>{TH=th.value/100;thv.textContent=th.value+'%';rg.style.width=rg.style.height=th.value+'%'};
+th.oninput=()=>{setTH();try{localStorage.setItem('nesTH',th.value)}catch(_){}};setTH();
+const dpf=e=>{const r=dp.getBoundingClientRect(),R=r.width/2,dx=e.clientX-r.left-R,dy=e.clientY-r.top-R,len=Math.hypot(dx,dy),mx=R-kn.offsetWidth/2,k=len>mx?mx/len:1;
+ kn.style.transform='translate('+dx*k+'px,'+dy*k+'px)';
+ const ax=Math.abs(dx),ay=Math.abs(dy);dk=0;
+ if(len>=TH*R){if(ay<ax*2.4)dk|=dx<0?64:128;if(ax<ay*2.4)dk|=dy<0?16:32}};
+const dpr=()=>{dk=0;kn.style.transform='';dp.classList.remove('act')};
+dp.addEventListener('pointerdown',e=>{e.preventDefault();dp.setPointerCapture(e.pointerId);dp.classList.add('act');dpf(e)});
+dp.addEventListener('pointermove',e=>{if(dp.hasPointerCapture(e.pointerId))dpf(e)});
+['pointerup','pointercancel'].forEach(n=>dp.addEventListener(n,dpr));
+const DKM={KeyW:16,KeyS:32,KeyA:64,KeyD:128,ArrowUp:16,ArrowDown:32,ArrowLeft:64,ArrowRight:128},
+BTN=[['A',1],['B',2],['SELECT',4],['START',8]],
+DEF={A:['KeyX'],B:['KeyZ'],SELECT:['ShiftLeft','ShiftRight'],START:['Enter','Space']};
+let CK=JSON.parse(JSON.stringify(DEF)),KM={},lis=null;
+try{const q=JSON.parse(localStorage.getItem('nesKeys'));if(q)for(const n in DEF)if(Array.isArray(q[n])&&q[n].every(c=>typeof c=='string'&&!DKM[c]))CK[n]=q[n]}catch(_){}
+const kname=c=>({ShiftLeft:'左Shift',ShiftRight:'右Shift',ControlLeft:'左Ctrl',ControlRight:'右Ctrl',AltLeft:'左Alt',AltRight:'右Alt'})[c]||c.replace(/^Key|^Digit/,'').replace('Numpad','Num'),
+buildKM=()=>{KM=Object.assign({},DKM);BTN.forEach(([n,b])=>CK[n].forEach(c=>KM[c]=b));kb=0},
+kcS=()=>{try{localStorage.setItem('nesKeys',JSON.stringify(CK))}catch(_){}},
+kcR=()=>{const l=$('#kl');l.innerHTML='';BTN.forEach(([n])=>{const b=document.createElement('button');
+ if(lis===n)b.className='on';b.textContent=n+': '+(lis===n?'キーを押す…':CK[n].map(kname).join('/')||'未設定');
+ b.onclick=()=>{lis=lis===n?null:n;kcR()};l.appendChild(b)})},
+stopL=()=>{if(lis){lis=null;kcR()}};
+addEventListener('keydown',e=>{if(!lis)return;e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;
+ if(e.code=='Escape'){stopL();return}
+ if(DKM[e.code]){toast('十字キー用のキーは割り当てできません');return}
+ for(const n in CK)CK[n]=CK[n].filter(c=>c!==e.code);
+ CK[lis]=[e.code];lis=null;kcS();buildKM();kcR()},true);
+$('#kr').onclick=()=>{CK=JSON.parse(JSON.stringify(DEF));lis=null;kcS();buildKM();kcR()};
+buildKM();kcR();
+addEventListener('keydown',e=>{if(KM[e.code]&&!/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)){kb|=KM[e.code];e.preventDefault()}});
+addEventListener('keyup',e=>{if(KM[e.code]){kb&=~KM[e.code];e.preventDefault()}});
+addEventListener('blur',()=>{kb=0;ms=0;dpr()});
+
+let lt=0;
+document.addEventListener('touchend',e=>{const n=Date.now();if(n-lt<350)e.preventDefault();lt=n},{passive:false});
+['gesturestart','gesturechange','gestureend','selectstart','dblclick'].forEach(n=>document.addEventListener(n,e=>e.preventDefault()));
+['touchend','click','keydown','mousedown'].forEach(n=>addEventListener(n,ai,{passive:true}));
+
+let popOpen=false,lastPT='mouse';
+const pmenu=$('#pop'),ov=$('#ov'),inUI=t=>popOpen||!!(t&&t.closest&&t.closest('#pbtn,#aibtn,#pop,[data-k],#dp'));
+function popSet(o){popOpen=o;pmenu.classList.toggle('show',o);ov.classList.toggle('show',o);if(!o)stopL();
+ if(o){ms=0;bt=0;document.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));dpr()}}
+$('#pbtn').onclick=()=>popSet(!popOpen);
+ov.onclick=()=>popSet(false);
+addEventListener('keydown',e=>{if(e.code=='Escape')popSet(false)});
+addEventListener('pointerdown',e=>{lastPT=e.pointerType},true);
+addEventListener('mousedown',e=>{if(lastPT!=='mouse'||inUI(e.target))return;
+ if(e.button==0)ms|=2;else if(e.button==2)ms|=1;e.preventDefault()});
+addEventListener('mouseup',e=>{if(e.button==0)ms&=~2;else if(e.button==2)ms&=~1});
+document.addEventListener('contextmenu',e=>{if(lastPT==='mouse'&&inUI(e.target))return;e.preventDefault()});
+
+let last=0,acc=0;
+function loop(ts){requestAnimationFrame(loop);const dt=Math.min(ts-last,50);last=ts;if(!rom||hold)return;let n=0;
+ if(actx&&actx.state=='running'){while(aw-ar<3072&&n<3){frame();n++}}
+ else{acc+=dt;while(acc>=16.64&&n<3){frame();acc-=16.64;n++}}
+ if(n)x2.putImageData(img,0,0)}
+requestAnimationFrame(loop);
+</script></body></html>
