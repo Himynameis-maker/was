@@ -562,7 +562,11 @@
     }
 
     sampleAndLoad() {
-      const lvl = this.level;
+      // 破壊的忘却防止：curr >= 0.25 以降は 22% の確率で過去の難易度を復習出題する
+      let lvl = this.level;
+      if (lvl >= 0.25 && this.rand() < 0.22) {
+        lvl = this.rand() * lvl;
+      }
       const r = this.rand();
 
       if (lvl < 0.15) {
