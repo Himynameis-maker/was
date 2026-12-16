@@ -20,6 +20,9 @@
   const ACTION_TO_BITS = [0, NES_RIGHT, NES_LEFT, NES_DOWN, NES_UP, NES_B];
   const ACTION_NAMES = ["NOOP", "RIGHT", "LEFT", "DOWN", "UP", "HAMMER"];
 
+  // マリオ State ($0300): 0:待機, 1:歩行, 2:はしご昇降, 3:はしご進入/離脱, 4:ハンマー振り,
+  // 5:落下, 6:連続はしご切替, 7:ミス落下, 8:横飛び穴落ち遷移, 9:横飛びハシゴ移り遷移,
+  // 10:被弾跳ね落下, 11:着地スタン, 15/16:ドラム缶捕獲/閉じ込め
   const STATE_SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
   function isNesClearTarget(t) {
@@ -239,7 +242,7 @@
     const fbState = ram[0x03D0];
     let fireballSameRow = 0.0;
     let fireballRelX = 0.0;
-    if (ram[0x005F] !== 0 && (fbState === 1 || fbState === 2)) {
+    if (ram[0x005F] === 0 && (fbState === 1 || fbState === 2)) {
       const fbX = ram[0x03D9];
       const fbY = ram[0x03E5];
       const fbCol = ((fbX + 8) >> 4) & 0x0F;
