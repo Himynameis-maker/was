@@ -164,7 +164,7 @@
 
   function buildIntroStage(level, rand) {
     const grid = createGrid();
-    const minRow = level < 0.05 ? 4 : (level < 0.10 ? 2 : 0);
+    const minRow = level < 0.06 ? 6 : (level < 0.11 ? 3 : 0);
     const ladCols = [3, 8, 12];
     for (let r = Math.max(1, minRow + 1); r < ROWS; r++) {
       for (const lc of ladCols) {
@@ -174,14 +174,14 @@
       grid[r][11] = NES_TILE.LADDER;
     }
 
-    const startRow = rand() < 0.6 ? 7 : randInt(Math.max(minRow, 4), 7, rand);
+    const startRow = rand() < 0.65 ? 7 : randInt(minRow, 7, rand);
     const freeCols = [];
     for (let c = 0; c < COLS; c++) {
       if (grid[startRow][c] === NES_TILE.EMPTY) freeCols.push(c);
     }
     const pCol = pick(freeCols, rand);
 
-    const wallNum = level < 0.06 ? randInt(2, 3, rand) : randInt(3, 5, rand);
+    const wallNum = level < 0.06 ? 2 : randInt(3, 5, rand);
     const cand = [];
     for (let r = minRow; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
@@ -424,7 +424,6 @@
         throw new Error("Phaseロード直前ステート ($38==2) の取得に失敗しました ($38=" + ram[0x0038] + ")");
       }
 
-      // $38 === 4 (メインプレイループ) かつ $42 === 3 (開始演出完了) まで進めてベースを取得
       for (let f = 0; f < 1800; f++) {
         if (ram[0x0037] === 0 && ram[0x0038] === 4 && ram[0x0042] === 3) {
           this.snapPlayBase = nes.saveFastSnapshot();
@@ -491,7 +490,7 @@
 
       ram[0x004C] = 0;
       ram[0x005C] = 0;
-      ram[0x005F] = spec.hasFireball ? 1 : 0;
+      ram[0x005F] = spec.hasFireball ? 0 : 1; // $5F === 0 が出現、非0が無効
       ram[0x0055] = 0xFF;
       ram[0x0037] = 0;
       ram[0x0038] = 4;
