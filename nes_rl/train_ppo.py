@@ -455,6 +455,8 @@ def main():
     recent_idle = deque(maxlen=100)
     real_scale = 0.0                       # 原作ステージの規模(0:壁3個 … 1:全部)
     real_window = deque(maxlen=80)
+    real_fail = deque(maxlen=100)
+    real_trunc = deque(maxlen=100)
     trunc_remain = deque(maxlen=100)
     reward_rms = RunningMeanStd()
     use_reward_norm = not args.no_reward_norm
@@ -647,6 +649,8 @@ def main():
                     cat_cleared[_cat].append(c_val)
                     if _cat == "real":
                         real_window.append(c_val)
+                        real_fail.append(1.0 if info.get("failed") else 0.0)
+                        real_trunc.append(1.0 if info.get("truncated") else 0.0)
 
             with torch.no_grad():
                 next_value = agent.get_value(next_grid, next_scalar, next_gru_state, next_done).reshape(1, -1)
@@ -789,7 +793,8 @@ def main():
                 f"curr={curriculum:.2f} rs={real_scale:.2f} clr={clear_rate*100:5.1f}% ret={mean_ret:6.2f} "
                 f"len={mean_ep_len:5.0f} pg={all_pg:+.3f} v={np.mean(v_losses):.3f} "
                 f"ent={np.mean(ent_losses):.3f} kl={np.mean(kls):.4f} ev={ev:+.2f} | "
-                f"intro={fmt_cat('intro')} basic={fmt_cat('basic')} spec={fmt_cat('special')} real={fmt_cat('real')} | "
+                f"intro={fmt_cat('intro')} basic={fmt_cat('basic')} spec={fmt_cat('special')} real={fmt_cat('real')}"
+                f"(死{100*np.mean(real_fail) if real_fail else 0:.0f}/時間切{100*np.mean(real_trunc) if real_trunc else 0:.0f}) | "
                 f"fail={100*np.mean(recent_fail) if recent_fail else 0:3.0f}% "
                 f"trunc={100*np.mean(recent_trunc) if recent_trunc else 0:3.0f}% "
                 f"idle={100*np.mean(recent_idle) if recent_idle else 0:3.0f}% "

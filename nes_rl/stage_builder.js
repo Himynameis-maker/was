@@ -572,6 +572,22 @@
     thinRealTargets(rs) {
       if (rs >= 0.999) return;
       const ram = this.nes.ram;
+
+      // 敵も間引く。原作の敵は自分から襲ってくる(先頭12ステージは平均2.7体で、
+      // 放置するだけで半数のステージでやられる)ため、敵の数も realScale で段階的に増やす。
+      // 期待値は 元の敵数 × rs (確率的な丸め)。rs=0 は敵なし。
+      const end = ram[0x53];
+      if (end > 0x40 && end <= 0xD0) {
+        const slots = Math.floor((end - 0x40) / 0x18);
+        let keepE = Math.floor(slots * rs);
+        if (this.rand() < slots * rs - keepE) keepE += 1;
+        keepE = Math.min(slots, keepE);
+        if (keepE < slots) {
+          for (let k = keepE; k < slots; k++) ram[0x0300 + 0x40 + k * 0x18] = 0xFF;
+          ram[0x53] = 0x40 + keepE * 0x18;
+        }
+      }
+
       const idx = [];
       for (let c = 0; c < 128; c++) {
         if (AI.isNesClearTarget(ram[0x0500 + c])) idx.push(c);
