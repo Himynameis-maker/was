@@ -171,7 +171,8 @@ def stage_category(stage_name):
 
 
 class VecNesEnv:
-    def __init__(self, worker_js, rom_path, num_workers=4, envs_per_worker=4, seed=42, curriculum=0.0, max_steps=320):
+    def __init__(self, worker_js, rom_path, num_workers=4, envs_per_worker=4, seed=42, curriculum=0.0, max_steps=320, real_scale=0.0):
+        self.real_scale = real_scale
         self.num_workers = num_workers
         self.envs_per_worker = envs_per_worker
         self.num_envs = num_workers * envs_per_worker
@@ -197,6 +198,7 @@ class VecNesEnv:
                 "seed": seed + w_idx * 10007,
                 "curriculum": curriculum,
                 "maxSteps": max_steps,
+                "realScale": real_scale,
             }
             proc.stdin.write(json.dumps(cmd) + "\n")
             proc.stdin.flush()
@@ -225,9 +227,11 @@ class VecNesEnv:
     def reset_state(self):
         return self.last_grid, self.last_scalar
 
-    def set_curriculum(self, curriculum, max_steps=None):
+    def set_curriculum(self, curriculum, max_steps=None, real_scale=None):
+        if real_scale is not None:
+            self.real_scale = float(real_scale)
         for proc in self.procs:
-            cmd = {"cmd": "set_curriculum", "curriculum": float(curriculum)}
+            cmd = {"cmd": "set_curriculum", "curriculum": float(curriculum), "realScale": float(self.real_scale)}
             if max_steps is not None:
                 cmd["maxSteps"] = int(max_steps)
             proc.stdin.write(json.dumps(cmd) + "\n")
@@ -398,6 +402,8 @@ def main():
     parser.add_argument("--ent-coef-end", type=float, default=0.005)
     parser.add_argument("--vf-coef", type=float, default=0.5)
     parser.add_argument("--idle-limit", type=int, default=240, help="進捗なしがこのstep続くと打ち切り(0で無効)。棒立ち対策")
+    parser.add_argument("--real-promote-thr", type=float, default=0.5,
+                        help="原作ステージ(壁を間引いたもの)の直近クリア率がこれ以上で、残す壁を増やす")
     parser.add_argument("--vf-clip", action="store_true", help="旧来のvalue clippingを有効化(非推奨)")
     parser.add_argument("--no-reward-norm", action="store_true", help="報酬の正規化を無効化")
     parser.add_argument("--target-kl", type=float, default=0.03, help="0で無効。超えたらそのupdateのepochを打ち切る")
@@ -447,6 +453,8 @@ def main():
     recent_trunc = deque(maxlen=100)
     cat_cleared = {k: deque(maxlen=200) for k in ("intro", "basic", "special", "real")}
     recent_idle = deque(maxlen=100)
+    real_scale = 0.0                       # 原作ステージの規模(0:壁3個 … 1:全部)
+    real_window = deque(maxlen=80)
     trunc_remain = deque(maxlen=100)
     reward_rms = RunningMeanStd()
     use_reward_norm = not args.no_reward_norm
@@ -468,11 +476,13 @@ def main():
         global_step = int(ckpt.get("global_step", 0))
         update_idx = int(ckpt.get("update_idx", 0))
         if args.reset_curriculum:
+            real_scale = 0.0
             curriculum = 0.0
             best_score = -1e9
             print(f"[Resume] 重みを引き継ぎ、難易度のみ curr=0.00 にリセットします (step={global_step:,})")
         else:
             curriculum = float(ckpt.get("curriculum", 0.0))
+            real_scale = float(ckpt.get("real_scale", 0.0))
             best_score = float(ckpt.get("best_score", -1e9))
             for v in ckpt.get("recent_cleared", []):
                 recent_cleared.append(v)
@@ -481,7 +491,7 @@ def main():
                 recent_returns.append(v)
             if "reward_rms" in ckpt:
                 reward_rms.load_state_dict(ckpt["reward_rms"])
-            print(f"[Resume] 続きから再開: step={global_step:,}, update={update_idx}, curriculum={curriculum:.3f}")
+            print(f"[Resume] 続きから再開: step={global_step:,}, update={update_idx}, curriculum={curriculum:.3f}, real_scale={real_scale:.2f}")
     elif args.init_weights:
         ckpt = torch.load(args.init_weights, map_location=device, weights_only=False)
         agent.load_state_dict(ckpt["model"])
@@ -526,6 +536,7 @@ def main():
         seed=args.seed,
         curriculum=curriculum,
         max_steps=cur_max_steps,
+        real_scale=real_scale,
     )
 
     def save_checkpoint_and_json(clear_rate, mean_ret, check_best=True):
@@ -536,6 +547,7 @@ def main():
             "global_step": global_step,
             "update_idx": update_idx,
             "curriculum": curriculum,
+            "real_scale": real_scale,
             "best_score": best_score,
             "recent_cleared": list(recent_cleared),
             "recent_returns": list(recent_returns),
@@ -631,7 +643,10 @@ def main():
                     recent_idle.append(1.0 if info.get("idle") else 0.0)
                     if info.get("truncated"):
                         trunc_remain.append(float(info.get("remainTargets", 0)))
-                    cat_cleared[stage_category(info.get("stageName", ""))].append(c_val)
+                    _cat = stage_category(info.get("stageName", ""))
+                    cat_cleared[_cat].append(c_val)
+                    if _cat == "real":
+                        real_window.append(c_val)
 
             with torch.no_grad():
                 next_value = agent.get_value(next_grid, next_scalar, next_gru_state, next_done).reshape(1, -1)
@@ -752,6 +767,14 @@ def main():
                 if curriculum > prev_curr:
                     updates_since_promo = 0
 
+            # --- 原作ステージの規模(橋渡し)制御 ---------------------------------
+            # 壁を間引いた原作ステージを解けるようになったら、残す壁の数と出題の幅を増やす。
+            if len(real_window) >= 40 and real_scale < 1.0:
+                if float(np.mean(real_window)) >= args.real_promote_thr:
+                    real_scale = min(1.0, real_scale + 0.05)
+                    real_window.clear()
+                    envs.set_curriculum(curriculum, max_steps=cur_max_steps, real_scale=real_scale)
+
             # 全体の指標(clearedの二重集計を避けるためここで算出)
             def fmt_cat(k):
                 d = cat_cleared[k]
@@ -763,7 +786,7 @@ def main():
             sps = int((global_step - session_start_step) / elapsed)
             print(
                 f"upd={update_idx:4d} step={global_step:8,d} sps={sps:4d} "
-                f"curr={curriculum:.2f} clr={clear_rate*100:5.1f}% ret={mean_ret:6.2f} "
+                f"curr={curriculum:.2f} rs={real_scale:.2f} clr={clear_rate*100:5.1f}% ret={mean_ret:6.2f} "
                 f"len={mean_ep_len:5.0f} pg={all_pg:+.3f} v={np.mean(v_losses):.3f} "
                 f"ent={np.mean(ent_losses):.3f} kl={np.mean(kls):.4f} ev={ev:+.2f} | "
                 f"intro={fmt_cat('intro')} basic={fmt_cat('basic')} spec={fmt_cat('special')} real={fmt_cat('real')} | "

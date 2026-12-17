@@ -54,8 +54,9 @@ class NesEnvSlot {
     this.reset();
   }
 
-  setCurriculum(lvl, maxSteps) {
+  setCurriculum(lvl, maxSteps, realScale) {
     this.mgr.setCurriculumLevel(lvl);
+    if (realScale !== undefined && realScale !== null) this.mgr.setRealScale(realScale);
     if (maxSteps) this.maxSteps = maxSteps;
   }
 
@@ -248,7 +249,7 @@ rl.on("line", (line) => {
       const obsList = [];
       for (let i = 0; i < numEnvs; i++) {
         const slot = new NesEnvSlot(romBytes, seedBase + i * 131, maxSteps);
-        slot.setCurriculum(lvl, maxSteps);
+        slot.setCurriculum(lvl, maxSteps, msg.realScale);
         const obs = slot.reset();
         envs.push(slot);
         obsList.push(obs);
@@ -272,7 +273,7 @@ rl.on("line", (line) => {
     const lvl = msg.curriculum || 0.0;
     const ms = msg.maxSteps ? Math.max(100, msg.maxSteps | 0) : null;
     for (let i = 0; i < envs.length; i++) {
-      envs[i].setCurriculum(lvl, ms);
+      envs[i].setCurriculum(lvl, ms, msg.realScale);
     }
     process.stdout.write(JSON.stringify({ ok: true }) + "\n");
     return;

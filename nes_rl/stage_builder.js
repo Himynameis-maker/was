@@ -390,6 +390,7 @@
       this.nes = new MiniNES(romBytes);
       this.rand = makeRng(seed);
       this.level = 0.0;
+      this.realScale = 0.0;   // 原作ステージの規模 0=壁3個だけ残す … 1=全部
       this.snapBeforePhase = null;
       this.snapPlayBase = null;
       this.phaseCache = new Map();
@@ -562,6 +563,29 @@
       return spec.name;
     }
 
+    setRealScale(x) {
+      this.realScale = Math.max(0.0, Math.min(1.0, Number(x) || 0));
+    }
+
+    // 原作ステージの壁(クリア対象)をランダムに間引き、残す数を realScale で調整する。
+    // 本物の配置(梯子・穴・敵)のまま「規模」だけを段階的に上げるための橋渡し。
+    thinRealTargets(rs) {
+      if (rs >= 0.999) return;
+      const ram = this.nes.ram;
+      const idx = [];
+      for (let c = 0; c < 128; c++) {
+        if (AI.isNesClearTarget(ram[0x0500 + c])) idx.push(c);
+      }
+      const n = idx.length;
+      const keep = Math.min(n, Math.ceil(3 + (n - 3) * rs));
+      if (keep >= n) return;
+      for (let i = n - 1; i > 0; i--) {
+        const j = Math.floor(this.rand() * (i + 1));
+        const tmp = idx[i]; idx[i] = idx[j]; idx[j] = tmp;
+      }
+      for (let i = keep; i < n; i++) ram[0x0500 + idx[i]] = 0;
+    }
+
     setCurriculumLevel(lvl) {
       this.level = Math.max(0.0, Math.min(1.0, Number(lvl) || 0));
     }
@@ -590,9 +614,14 @@
       const realProb = clamp01((lvl - 0.30) / 0.45) * 0.45;
       if (this.rand() < realProb) {
         const total = NORMAL_PHASES.length;
-        const maxIdx = Math.min(total, 12 + Math.floor((total - 12) * clamp01((lvl - 0.30) / 0.60)));
+        // 出題するステージの幅と壁の数は、curriculum ではなく realScale(学習側が
+        // 原作ステージのクリア率を見て上げる)で決める。
+        const rs = clamp01(this.realScale);
+        const maxIdx = Math.min(total, 12 + Math.floor((total - 12) * rs));
         const pIdx = NORMAL_PHASES[Math.floor(this.rand() * maxIdx)];
-        return this.loadRealPhase(pIdx);
+        const name = this.loadRealPhase(pIdx);
+        this.thinRealTargets(rs);
+        return name;
       }
 
       const sp = this.rand();
