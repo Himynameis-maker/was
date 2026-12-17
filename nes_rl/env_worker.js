@@ -31,6 +31,12 @@ function countUsefulPillars(ram) {
   return cnt;
 }
 
+// 棒立ち対策: 「進捗なし」が続くと罰則が逓増し、上限で打ち切る。
+// 割引率 0.996 では 500step 先の時間切れ罰(-2)の現在価値は約 -0.27 しかなく、
+// 敵に倒される罰(-12)より「立ち止まる」方が得になってしまう(リスク回避の棒立ち)。
+const IDLE_LIMIT = parseInt(process.env.NES_IDLE_LIMIT || "240", 10);   // 0 で無効
+const IDLE_GRACE = parseInt(process.env.NES_IDLE_GRACE || "60", 10);
+
 class NesEnvSlot {
   constructor(romBytes, seed, maxSteps) {
     this.mgr = new NesStageManager(romBytes, seed);
@@ -44,6 +50,7 @@ class NesEnvSlot {
     this.prevGolden = false;
     this.prevUsefulPillars = 0;
     this.enemyKnockdownRewards = 0;
+    this.idleSteps = 0;
     this.reset();
   }
 
@@ -67,6 +74,7 @@ class NesEnvSlot {
     this.prevGolden = ram[0x005C] !== 0;
     this.prevUsefulPillars = countUsefulPillars(ram);
     this.enemyKnockdownRewards = 0;
+    this.idleSteps = 0;
 
     return AI.encodeNesObservation(ram, this.tracker, 0);
   }
@@ -87,23 +95,27 @@ class NesEnvSlot {
     this.stepCount += 1;
 
     let reward = -0.005;
+    let progressed = false;
 
     const curStat = calcNesTargetHP(ram);
     const hpDrop = Math.max(0, this.prevHP - curStat.hpSum);
     const tgtDrop = Math.max(0, this.prevTargets - curStat.targetCount);
     reward += hpDrop * 1.0 + tgtDrop * 0.8;
+    if (hpDrop > 0 || tgtDrop > 0) progressed = true;
     this.prevHP = curStat.hpSum;
     this.prevTargets = curStat.targetCount;
 
     if (!this.prevGolden && ram[0x005C] !== 0) {
       reward += 2.0;
       this.prevGolden = true;
+      progressed = true;
     }
 
     const curPillars = countUsefulPillars(ram);
     if (curPillars < this.prevUsefulPillars) {
       reward += Math.min(2, this.prevUsefulPillars - curPillars) * 0.35;
       this.prevUsefulPillars = curPillars;
+      progressed = true;
     }
 
     if (this.enemyKnockdownRewards < 4 && prevInactive.length > 0) {
@@ -114,6 +126,7 @@ class NesEnvSlot {
         if (!prevInactive[idx] && (est === 4 || est === 10 || back)) {
           reward += 0.25;
           this.enemyKnockdownRewards += 1;
+          progressed = true;
           break;
         }
       }
@@ -121,12 +134,21 @@ class NesEnvSlot {
 
     if (res.newlyVisited > 0) {
       reward += res.newlyVisited * 0.04;
+      progressed = true;
+    }
+
+    if (IDLE_LIMIT > 0) {
+      this.idleSteps = progressed ? 0 : this.idleSteps + 1;
+      if (this.idleSteps > IDLE_GRACE) {
+        reward -= Math.min(0.06, 0.0015 * (this.idleSteps - IDLE_GRACE));
+      }
     }
 
     const cleared = ram[0x004C] !== 0;
     const pSt = ram[0x0300];
     const failed = !cleared && (pSt === 7 || pSt === 16 || ram[0x0305] !== 0);
-    const truncated = !cleared && !failed && (this.stepCount >= this.maxSteps);
+    const idleOut = IDLE_LIMIT > 0 && this.idleSteps >= IDLE_LIMIT;
+    const truncated = !cleared && !failed && (this.stepCount >= this.maxSteps || idleOut);
     const done = cleared || failed || truncated;
 
     if (cleared) {
@@ -136,6 +158,7 @@ class NesEnvSlot {
       reward -= 12.0;
     } else if (truncated) {
       reward -= 2.0;
+      if (idleOut) reward -= 6.0;
     }
 
     this.epReturn += reward;
@@ -148,6 +171,7 @@ class NesEnvSlot {
         cleared,
         failed,
         truncated,
+        idle: truncated && idleOut,
         steps: this.stepCount,
         epReturn: Number(this.epReturn.toFixed(3)),
         remainTargets: curStat.targetCount

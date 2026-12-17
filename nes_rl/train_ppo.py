@@ -397,6 +397,7 @@ def main():
     parser.add_argument("--ent-coef-start", type=float, default=0.015)
     parser.add_argument("--ent-coef-end", type=float, default=0.005)
     parser.add_argument("--vf-coef", type=float, default=0.5)
+    parser.add_argument("--idle-limit", type=int, default=240, help="進捗なしがこのstep続くと打ち切り(0で無効)。棒立ち対策")
     parser.add_argument("--vf-clip", action="store_true", help="旧来のvalue clippingを有効化(非推奨)")
     parser.add_argument("--no-reward-norm", action="store_true", help="報酬の正規化を無効化")
     parser.add_argument("--target-kl", type=float, default=0.03, help="0で無効。超えたらそのupdateのepochを打ち切る")
@@ -410,6 +411,7 @@ def main():
     parser.add_argument("--export-only", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    os.environ["NES_IDLE_LIMIT"] = str(args.idle_limit)  # env_worker.js(子プロセス)へ引き継ぐ
 
     repo_root = Path(__file__).resolve().parent.parent
     save_dir = Path(args.save_dir) if args.save_dir else detect_default_save_dir(repo_root)
@@ -444,6 +446,8 @@ def main():
     recent_fail = deque(maxlen=100)
     recent_trunc = deque(maxlen=100)
     cat_cleared = {k: deque(maxlen=200) for k in ("intro", "basic", "special", "real")}
+    recent_idle = deque(maxlen=100)
+    trunc_remain = deque(maxlen=100)
     reward_rms = RunningMeanStd()
     use_reward_norm = not args.no_reward_norm
     updates_since_promo = 0
@@ -624,6 +628,9 @@ def main():
                     recent_steps.append(info["steps"])
                     recent_fail.append(1.0 if info.get("failed") else 0.0)
                     recent_trunc.append(1.0 if info.get("truncated") else 0.0)
+                    recent_idle.append(1.0 if info.get("idle") else 0.0)
+                    if info.get("truncated"):
+                        trunc_remain.append(float(info.get("remainTargets", 0)))
                     cat_cleared[stage_category(info.get("stageName", ""))].append(c_val)
 
             with torch.no_grad():
@@ -761,7 +768,9 @@ def main():
                 f"ent={np.mean(ent_losses):.3f} kl={np.mean(kls):.4f} ev={ev:+.2f} | "
                 f"intro={fmt_cat('intro')} basic={fmt_cat('basic')} spec={fmt_cat('special')} real={fmt_cat('real')} | "
                 f"fail={100*np.mean(recent_fail) if recent_fail else 0:3.0f}% "
-                f"trunc={100*np.mean(recent_trunc) if recent_trunc else 0:3.0f}% stall={updates_since_promo}"
+                f"trunc={100*np.mean(recent_trunc) if recent_trunc else 0:3.0f}% "
+                f"idle={100*np.mean(recent_idle) if recent_idle else 0:3.0f}% "
+                f"rem={np.mean(trunc_remain) if trunc_remain else 0:4.1f} stall={updates_since_promo}"
             )
 
             if stop_requested["flag"]:
