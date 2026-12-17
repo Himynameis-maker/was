@@ -136,6 +136,40 @@ class NesActorCriticGRU(nn.Module):
         }
 
 
+class RunningMeanStd:
+    """報酬スケール正規化用 (割引収益の分散を追跡)。カリキュラムで報酬の大きさが変わっても critic が追従できる。"""
+
+    def __init__(self, epsilon=1e-4):
+        self.mean = 0.0
+        self.var = 1.0
+        self.count = epsilon
+
+    def update(self, x):
+        x = np.asarray(x, dtype=np.float64)
+        b_mean, b_var, b_count = x.mean(), x.var(), x.size
+        delta = b_mean - self.mean
+        tot = self.count + b_count
+        new_mean = self.mean + delta * b_count / tot
+        m2 = self.var * self.count + b_var * b_count + delta ** 2 * self.count * b_count / tot
+        self.mean, self.var, self.count = new_mean, m2 / tot, tot
+
+    def state_dict(self):
+        return {"mean": float(self.mean), "var": float(self.var), "count": float(self.count)}
+
+    def load_state_dict(self, d):
+        self.mean, self.var, self.count = float(d["mean"]), float(d["var"]), float(d["count"])
+
+
+def stage_category(stage_name):
+    if stage_name == "nes:intro":
+        return "intro"
+    if stage_name == "nes:basic":
+        return "basic"
+    if stage_name.startswith("phase"):
+        return "real"
+    return "special"
+
+
 class VecNesEnv:
     def __init__(self, worker_js, rom_path, num_workers=4, envs_per_worker=4, seed=42, curriculum=0.0, max_steps=320):
         self.num_workers = num_workers
@@ -340,8 +374,9 @@ def save_weights_json(agent, out_path, meta=None):
 
 
 def calc_max_ep_steps(curriculum, max_ep_steps):
-    base = min(320, max_ep_steps)
-    return int(base + (max_ep_steps - base) * (curriculum ** 0.8))
+    # 以前は curr**0.8 で序盤に急増していた。線形・緩やかにして観測(経過率)の揺れを抑える
+    base = min(500, max_ep_steps)
+    return int(base + (max_ep_steps - base) * curriculum)
 
 
 def main():
@@ -350,7 +385,7 @@ def main():
     parser.add_argument("--total-timesteps", type=int, default=12_000_000)
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--envs-per-worker", type=int, default=4)
-    parser.add_argument("--num-steps", type=int, default=128)
+    parser.add_argument("--num-steps", type=int, default=256)
     parser.add_argument("--chunk-len", type=int, default=32)
     parser.add_argument("--num-minibatches", type=int, default=4)
     parser.add_argument("--update-epochs", type=int, default=4)
@@ -362,6 +397,11 @@ def main():
     parser.add_argument("--ent-coef-start", type=float, default=0.015)
     parser.add_argument("--ent-coef-end", type=float, default=0.005)
     parser.add_argument("--vf-coef", type=float, default=0.5)
+    parser.add_argument("--vf-clip", action="store_true", help="旧来のvalue clippingを有効化(非推奨)")
+    parser.add_argument("--no-reward-norm", action="store_true", help="報酬の正規化を無効化")
+    parser.add_argument("--target-kl", type=float, default=0.03, help="0で無効。超えたらそのupdateのepochを打ち切る")
+    parser.add_argument("--promote-thr", type=float, default=0.55, help="この直近クリア率以上でカリキュラムを上げる")
+    parser.add_argument("--init-weights", type=str, default="", help="重みだけ引き継ぐ(optimizer/step/curriculumは新規)")
     parser.add_argument("--max-grad-norm", type=float, default=0.5)
     parser.add_argument("--save-dir", type=str, default="")
     parser.add_argument("--save-interval", type=int, default=15)
@@ -398,9 +438,15 @@ def main():
     curriculum = 0.0
     best_score = -1e9
     recent_cleared = deque(maxlen=100)
-    curr_window_cleared = deque(maxlen=80)
+    curr_window_cleared = deque(maxlen=150)
     recent_returns = deque(maxlen=100)
     recent_steps = deque(maxlen=100)
+    recent_fail = deque(maxlen=100)
+    recent_trunc = deque(maxlen=100)
+    cat_cleared = {k: deque(maxlen=200) for k in ("intro", "basic", "special", "real")}
+    reward_rms = RunningMeanStd()
+    use_reward_norm = not args.no_reward_norm
+    updates_since_promo = 0
 
     resume_path = None
     if args.resume == "auto":
@@ -429,7 +475,13 @@ def main():
                 curr_window_cleared.append(v)
             for v in ckpt.get("recent_returns", []):
                 recent_returns.append(v)
+            if "reward_rms" in ckpt:
+                reward_rms.load_state_dict(ckpt["reward_rms"])
             print(f"[Resume] 続きから再開: step={global_step:,}, update={update_idx}, curriculum={curriculum:.3f}")
+    elif args.init_weights:
+        ckpt = torch.load(args.init_weights, map_location=device, weights_only=False)
+        agent.load_state_dict(ckpt["model"])
+        print(f"[Init] 重みのみ読み込み: {args.init_weights} (optimizer / step / curriculum は新規)")
     else:
         print("[Start] 新規学習を開始します")
 
@@ -483,6 +535,7 @@ def main():
             "best_score": best_score,
             "recent_cleared": list(recent_cleared),
             "recent_returns": list(recent_returns),
+            "reward_rms": reward_rms.state_dict(),
         }
         latest_pt = save_dir / "latest.pt"
         tmp_pt = str(latest_pt) + ".tmp"
@@ -524,6 +577,7 @@ def main():
 
         start_time = time.time()
         session_start_step = global_step
+        ret_acc = np.zeros(num_envs, dtype=np.float64)
 
         while global_step < args.total_timesteps:
             update_idx += 1
@@ -548,8 +602,15 @@ def main():
                 b_logprobs[step] = logprob
 
                 ng_np, ns_np, rew_np, term_np, trunc_np, infos = envs.step(action.cpu().numpy())
-                b_rewards[step] = torch.from_numpy(rew_np).to(device)
                 done_np = np.maximum(term_np, trunc_np)
+                if use_reward_norm:
+                    ret_acc = ret_acc * args.gamma + rew_np
+                    reward_rms.update(ret_acc)
+                    ret_acc[done_np > 0] = 0.0
+                    scaled = np.clip(rew_np / np.sqrt(reward_rms.var + 1e-8), -10.0, 10.0).astype(np.float32)
+                else:
+                    scaled = rew_np
+                b_rewards[step] = torch.from_numpy(scaled).to(device)
 
                 next_grid = torch.from_numpy(ng_np).to(device)
                 next_scalar = torch.from_numpy(ns_np).to(device)
@@ -561,6 +622,9 @@ def main():
                     curr_window_cleared.append(c_val)
                     recent_returns.append(info["epReturn"])
                     recent_steps.append(info["steps"])
+                    recent_fail.append(1.0 if info.get("failed") else 0.0)
+                    recent_trunc.append(1.0 if info.get("truncated") else 0.0)
+                    cat_cleared[stage_category(info.get("stageName", ""))].append(c_val)
 
             with torch.no_grad():
                 next_value = agent.get_value(next_grid, next_scalar, next_gru_state, next_done).reshape(1, -1)
@@ -596,9 +660,12 @@ def main():
             )
 
             chunk_indices = np.arange(total_chunks)
-            pg_losses, v_losses, ent_losses = [], [], []
+            pg_losses, v_losses, ent_losses, kls = [], [], [], []
+            stop_epochs = False
 
             for epoch in range(args.update_epochs):
+                if stop_epochs:
+                    break
                 np.random.shuffle(chunk_indices)
                 for start in range(0, total_chunks, chunks_per_mb):
                     mb_idx = chunk_indices[start : start + chunks_per_mb]
@@ -628,10 +695,13 @@ def main():
                     pg_loss = torch.max(pg_loss1, pg_loss2).mean()
 
                     newvalue = newvalue.view(-1)
-                    v_loss_unclipped = (newvalue - mb_ret) ** 2
-                    v_clipped = mb_old_v + torch.clamp(newvalue - mb_old_v, -args.clip_coef, args.clip_coef)
-                    v_loss_clipped = (v_clipped - mb_ret) ** 2
-                    v_loss = 0.5 * torch.max(v_loss_unclipped, v_loss_clipped).mean()
+                    if args.vf_clip:
+                        v_loss_unclipped = (newvalue - mb_ret) ** 2
+                        v_clipped = mb_old_v + torch.clamp(newvalue - mb_old_v, -args.clip_coef, args.clip_coef)
+                        v_loss_clipped = (v_clipped - mb_ret) ** 2
+                        v_loss = 0.5 * torch.max(v_loss_unclipped, v_loss_clipped).mean()
+                    else:
+                        v_loss = 0.5 * ((newvalue - mb_ret) ** 2).mean()
 
                     ent_loss = entropy.mean()
                     loss = pg_loss - cur_ent * ent_loss + args.vf_coef * v_loss
@@ -641,36 +711,57 @@ def main():
                     nn.utils.clip_grad_norm_(agent.parameters(), args.max_grad_norm)
                     optimizer.step()
 
+                    with torch.no_grad():
+                        approx_kl = ((ratio - 1.0) - logratio).mean().item()
+                    kls.append(approx_kl)
                     pg_losses.append(pg_loss.item())
                     v_losses.append(v_loss.item())
                     ent_losses.append(ent_loss.item())
+
+                if args.target_kl > 0 and np.mean(kls[-args.num_minibatches:]) > args.target_kl * 1.5:
+                    stop_epochs = True
 
             clear_rate = float(np.mean(recent_cleared)) if len(recent_cleared) > 0 else 0.0
             win_clr = float(np.mean(curr_window_cleared)) if len(curr_window_cleared) > 0 else 0.0
             mean_ret = float(np.mean(recent_returns)) if len(recent_returns) > 0 else 0.0
             mean_ep_len = float(np.mean(recent_steps)) if len(recent_steps) > 0 else 0.0
 
+            # --- カリキュラム制御 ---------------------------------------------
+            # ステージ混合がなだらかになったので、昇格は小刻み・降格はほぼ無効 (往復を防ぐ)。
             prev_curr = curriculum
-            if len(curr_window_cleared) >= 40:
-                if win_clr >= 0.65:
-                    curriculum = min(1.0, curriculum + 0.03)
-                elif win_clr >= 0.50:
-                    curriculum = min(1.0, curriculum + 0.015)
-                elif len(curr_window_cleared) >= 60 and win_clr < 0.20 and curriculum > 0.0:
-                    curriculum = max(0.0, curriculum - 0.02)
+            updates_since_promo += 1
+            if len(curr_window_cleared) >= 60:
+                if win_clr >= max(0.75, args.promote_thr + 0.15):
+                    curriculum = min(1.0, curriculum + 0.02)
+                elif win_clr >= args.promote_thr:
+                    curriculum = min(1.0, curriculum + 0.01)
+                elif len(curr_window_cleared) >= 150 and win_clr < 0.05 and curriculum > 0.0:
+                    curriculum = max(0.0, curriculum - 0.01)  # 崩壊時の保険のみ
 
             if curriculum != prev_curr:
                 curr_window_cleared.clear()
                 cur_max_steps = calc_max_ep_steps(curriculum, args.max_ep_steps)
                 envs.set_curriculum(curriculum, max_steps=cur_max_steps)
+                if curriculum > prev_curr:
+                    updates_since_promo = 0
 
+            # 全体の指標(clearedの二重集計を避けるためここで算出)
+            def fmt_cat(k):
+                d = cat_cleared[k]
+                return f"{100*np.mean(d):3.0f}%" if len(d) >= 10 else "  --"
+
+            all_pg = np.mean(pg_losses)
+            ev = 1.0 - float(torch.var(b_returns - b_values) / (torch.var(b_returns) + 1e-8))
             elapsed = max(1e-6, time.time() - start_time)
             sps = int((global_step - session_start_step) / elapsed)
             print(
                 f"upd={update_idx:4d} step={global_step:8,d} sps={sps:4d} "
                 f"curr={curriculum:.2f} clr={clear_rate*100:5.1f}% ret={mean_ret:6.2f} "
-                f"len={mean_ep_len:5.0f} pg={np.mean(pg_losses):+.3f} v={np.mean(v_losses):.3f} "
-                f"ent={np.mean(ent_losses):.3f}"
+                f"len={mean_ep_len:5.0f} pg={all_pg:+.3f} v={np.mean(v_losses):.3f} "
+                f"ent={np.mean(ent_losses):.3f} kl={np.mean(kls):.4f} ev={ev:+.2f} | "
+                f"intro={fmt_cat('intro')} basic={fmt_cat('basic')} spec={fmt_cat('special')} real={fmt_cat('real')} | "
+                f"fail={100*np.mean(recent_fail) if recent_fail else 0:3.0f}% "
+                f"trunc={100*np.mean(recent_trunc) if recent_trunc else 0:3.0f}% stall={updates_since_promo}"
             )
 
             if stop_requested["flag"]:

@@ -34,6 +34,10 @@
     };
   }
 
+  function clamp01(x) {
+    return x < 0 ? 0 : (x > 1 ? 1 : x);
+  }
+
   function randInt(min, max, rand) {
     return min + Math.floor(rand() * (max - min + 1));
   }
@@ -283,7 +287,8 @@
       if (!isClearableGrid(grid, startRow, pCol)) continue;
 
       let enemyCnt = 0;
-      if (level < 0.32) enemyCnt = rand() < 0.75 ? 1 : 0;
+      // 敵の初登場を段階的に (0.10: 25% → 0.32: 75%)。以前は一気に 75% だった
+      if (level < 0.32) enemyCnt = rand() < (0.25 + 0.5 * clamp01((level - 0.10) / 0.22)) ? 1 : 0;
       else if (level < 0.65) enemyCnt = randInt(1, 3, rand);
       else enemyCnt = randInt(2, 4, rand);
 
@@ -562,23 +567,31 @@
     }
 
     sampleAndLoad() {
-      // 破壊的忘却防止：curr >= 0.25 以降は 22% の確率で過去の難易度を復習出題する
-      let lvl = this.level;
-      if (lvl >= 0.25 && this.rand() < 0.22) {
-        lvl = this.rand() * lvl;
+      // --- 難易度の崖をなくすための設計 -------------------------------------
+      // (1) 毎エピソードの「実効難易度」を現在値の少し下〜現在値で揺らす。
+      //     builder 内の各閾値(0.15/0.25/0.32/0.35/0.4/0.45/0.55/0.65)が
+      //     curriculum の +0.01 刻みでなだらかな混合比の変化になる。
+      // (2) 20% は 0〜現在値 の一様で復習出題 (早い段階から忘却を防ぐ)。
+      const L = this.level;
+      let lvl;
+      if (L >= 0.05 && this.rand() < 0.20) {
+        lvl = this.rand() * L;
+      } else {
+        lvl = Math.max(0, L - this.rand() * 0.10);
       }
-      const r = this.rand();
 
-      if (lvl < 0.15) {
+      // intro(敵なし) → basic(敵あり) を 0.10〜0.20 でなだらかに移行
+      const pBasic = clamp01((lvl - 0.10) / 0.10);
+      if (this.rand() >= pBasic) {
         return this.loadCustomStage(buildIntroStage(lvl, this.rand));
       }
 
-      const realProb = lvl < 0.35 ? 0.18 : (lvl < 0.65 ? 0.35 : 0.45);
-      if (r < realProb) {
-        let maxIdx = 12;
-        if (lvl >= 0.35 && lvl < 0.65) maxIdx = 36;
-        else if (lvl >= 0.65) maxIdx = NORMAL_PHASES.length;
-        const pIdx = NORMAL_PHASES[Math.floor(this.rand() * Math.min(maxIdx, NORMAL_PHASES.length))];
+      // 原作の実ステージ(壁 9〜44個・敵 1〜6体)は 0.30 から少しずつ混ぜる
+      const realProb = clamp01((lvl - 0.30) / 0.45) * 0.45;
+      if (this.rand() < realProb) {
+        const total = NORMAL_PHASES.length;
+        const maxIdx = Math.min(total, 12 + Math.floor((total - 12) * clamp01((lvl - 0.30) / 0.60)));
+        const pIdx = NORMAL_PHASES[Math.floor(this.rand() * maxIdx)];
         return this.loadRealPhase(pIdx);
       }
 
